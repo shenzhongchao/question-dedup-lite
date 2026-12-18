@@ -1,0 +1,1531 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Question Dedup Lite — 实时查重核心机制动态演示</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --subtle: #64748b;
+      --blue: #2563eb;
+      --blue-soft: #eff6ff;
+      --green: #059669;
+      --green-soft: #ecfdf5;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --red: #dc2626;
+      --red-soft: #fef2f2;
+      --violet: #7c3aed;
+      --violet-soft: #f5f3ff;
+      --shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.12);
+      --radius: 16px;
+      --mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+      --sans: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 80px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(248, 250, 252, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--blue);
+      box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18);
+    }
+    .nav-links { display: flex; gap: 6px; flex-wrap: wrap; }
+    .nav-links a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      transition: all 0.2s;
+    }
+    .nav-links a:hover {
+      background: var(--surface);
+      color: var(--blue);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    }
+
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+
+    .hero { padding: 52px 0 32px; }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--blue-soft);
+      color: var(--blue);
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+    .hero h1 {
+      font-size: clamp(28px, 4vw, 44px);
+      line-height: 1.2;
+      font-weight: 900;
+      letter-spacing: -0.03em;
+      max-width: 860px;
+      margin-bottom: 16px;
+    }
+    .hero p {
+      font-size: 16px;
+      color: var(--muted);
+      max-width: 760px;
+      margin-bottom: 24px;
+    }
+    .pipeline-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-top: 24px;
+    }
+    @media (max-width: 820px) {
+      .pipeline-strip { grid-template-columns: repeat(2, 1fr); }
+    }
+    .pipe-step {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      transition: transform 0.2s, border-color 0.2s;
+      text-decoration: none;
+      color: inherit;
+    }
+    .pipe-step:hover { transform: translateY(-2px); border-color: var(--blue); }
+    .pipe-num {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--blue);
+      margin-bottom: 4px;
+    }
+    .pipe-title { font-weight: 800; font-size: 15px; margin-bottom: 4px; }
+    .pipe-desc { font-size: 13px; color: var(--subtle); }
+
+    .section {
+      margin-top: 38px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      box-shadow: var(--shadow);
+    }
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 22px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-tag {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--blue);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .section h2 {
+      font-size: 22px;
+      font-weight: 800;
+      margin-top: 4px;
+      letter-spacing: -0.02em;
+    }
+    .section-sub { font-size: 14px; color: var(--muted); margin-top: 4px; }
+
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 0.18s;
+    }
+    .btn:hover { border-color: var(--blue); color: var(--blue); }
+    .btn-primary { background: var(--blue); border-color: var(--blue); color: #ffffff; }
+    .btn-primary:hover { background: #1d4ed8; color: #ffffff; }
+    .btn.active { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); }
+
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+    .badge-red { background: var(--red-soft); color: var(--red); }
+    .badge-green { background: var(--green-soft); color: var(--green); }
+    .badge-amber { background: var(--amber-soft); color: var(--amber); }
+    .badge-blue { background: var(--blue-soft); color: var(--blue); }
+    .badge-violet { background: var(--violet-soft); color: var(--violet); }
+
+    /* Module 1: Two-tier normalization */
+    .norm-flow {
+      display: grid;
+      grid-template-columns: 1fr 48px 1fr;
+      gap: 16px;
+      align-items: center;
+    }
+    @media (max-width: 820px) {
+      .norm-flow { grid-template-columns: 1fr; }
+      .norm-arrow { transform: rotate(90deg); margin: 0 auto; }
+    }
+    .code-box {
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.7;
+      padding: 16px;
+      border-radius: 12px;
+      word-break: break-all;
+    }
+    .norm-outputs { display: flex; flex-direction: column; gap: 14px; }
+    .norm-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      background: var(--surface);
+      transition: all 0.3s;
+    }
+    .norm-card.flash {
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22);
+      border-color: var(--blue);
+    }
+    .norm-card-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 800;
+      margin-bottom: 8px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .norm-text {
+      font-family: var(--mono);
+      font-size: 13px;
+      background: var(--surface-2);
+      padding: 10px 12px;
+      border-radius: 8px;
+      color: var(--text);
+      word-break: break-all;
+    }
+
+    /* Module 2: Scoring + Guardrails */
+    .pair-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 760px) { .pair-grid { grid-template-columns: 1fr; } }
+    .q-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      background: var(--surface-2);
+    }
+    .q-label { font-size: 12px; font-weight: 700; color: var(--subtle); margin-bottom: 6px; }
+    .q-body { font-size: 15px; font-weight: 600; color: var(--text); }
+    .hl-diff { background: #fee2e2; color: #b91c1c; padding: 1px 6px; border-radius: 6px; font-weight: 800; }
+    .hl-same { background: #dcfce7; color: #166534; padding: 1px 6px; border-radius: 6px; font-weight: 800; }
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+    @media (max-width: 820px) { .metrics-grid { grid-template-columns: 1fr; } }
+    .meter-list { display: flex; flex-direction: column; gap: 12px; }
+    .meter-row-top { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+    .meter-track { height: 10px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
+    .meter-fill { height: 100%; border-radius: 999px; background: var(--blue); transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s; }
+    .verdict-box {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: var(--surface-2);
+      transition: all 0.3s;
+    }
+    .verdict-title { font-size: 13px; font-weight: 700; color: var(--subtle); }
+    .verdict-main { font-size: 22px; font-weight: 900; margin: 6px 0; }
+    .verdict-detail { font-size: 13px; color: var(--muted); }
+
+    /* Module 3: Single-hop live router */
+    .hop-layout {
+      display: grid;
+      grid-template-columns: 1.45fr 0.85fr;
+      gap: 20px;
+      align-items: stretch;
+    }
+    @media (max-width: 860px) { .hop-layout { grid-template-columns: 1fr; } }
+    .svg-stage {
+      width: 100%;
+      height: 290px;
+      background: #fcfdff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .hop-detail-card {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      background: var(--surface-2);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .hop-detail-title { font-size: 18px; font-weight: 900; color: var(--text); }
+    .hop-detail-body { font-size: 14px; color: var(--muted); line-height: 1.6; }
+    .hop-rule-pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    /* Module 4: Representative Pool */
+    .pool-layout {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 860px) { .pool-layout { grid-template-columns: 1fr; } }
+    .member-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+    @media (max-width: 560px) { .member-grid { grid-template-columns: repeat(4, 1fr); } }
+    .member-chip {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 6px;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--surface);
+      transition: all 0.35s ease;
+    }
+    .member-chip small { display: block; font-size: 10px; font-weight: 600; margin-top: 2px; opacity: 0.8; }
+    .m-kept { border-color: #10b981; background: var(--green-soft); color: #065f46; }
+    .m-active { border-color: #cbd5e1; background: var(--surface); color: var(--text); }
+    .m-discarded { border-color: #fca5a5; background: var(--red-soft); color: #991b1b; text-decoration: line-through; opacity: 0.7; }
+    .m-selected { box-shadow: 0 0 0 2.5px var(--blue); transform: translateY(-2px); }
+    .m-dim { opacity: 0.32; }
+
+    .pool-stats {
+      background: var(--surface-2);
+      border-radius: 14px;
+      padding: 18px;
+      border: 1px solid var(--border);
+    }
+    .stat-line {
+      display: flex;
+      justify-content: space-between;
+      padding: 8px 0;
+      border-bottom: 1px dashed var(--border);
+      font-size: 13px;
+    }
+    .stat-line:last-child { border-bottom: none; }
+
+    .footer-note { margin-top: 36px; text-align: center; font-size: 13px; color: var(--subtle); }
+
+    /* Live Ball Stream Simulation */
+    .ball-sim-wrap {
+      display: grid;
+      grid-template-columns: 1fr 250px;
+      gap: 18px;
+      align-items: stretch;
+    }
+    @media (max-width: 900px) {
+      .ball-sim-wrap { grid-template-columns: 1fr; }
+    }
+    .ball-canvas-box {
+      background: linear-gradient(180deg, #0f172a 0%, #111c33 100%);
+      border-radius: 14px;
+      border: 1px solid #1e293b;
+      overflow: hidden;
+      position: relative;
+      height: 360px;
+    }
+    .ball-canvas-box canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .ball-sidebar {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .sim-kpi {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 0;
+      border-bottom: 1px dashed var(--border);
+      font-size: 13px;
+    }
+    .sim-kpi:last-child { border-bottom: none; }
+    .sim-log {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      min-height: 54px;
+      line-height: 1.5;
+    }
+    .sim-compare-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      min-height: 92px;
+    }
+    .sim-cmp-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .sim-cmp-bar {
+      flex: 1;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+    .sim-cmp-fill {
+      height: 100%;
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>Question Dedup Lite · 核心机制动态演示</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#sec-ball-sim">0. 实时小球归组动效</a>
+        <a href="#sec-norm">1. 双层规范化</a>
+        <a href="#sec-guardrail">2. 精排与变式护栏</a>
+        <a href="#sec-singlehop">3. 单跳归组</a>
+        <a href="#sec-pool">4. 代表样本池 ≤10</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="eyebrow">Question Dedup Lite · 实时查重引擎核心原理</div>
+      <h1>一道新题进入题库，如何完成毫秒级精准查重与归组？</h1>
+      <p>
+        整套查重引擎由四道核心机制串联：<strong>双层文本规范化 → 纯 CPU 精排与变式护栏 → 单跳归组 → 代表样本池（≤ 10）</strong>。
+      </p>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="btn-auto-tour">▶ 一键自动巡演全链路</button>
+        <button class="btn" onclick="document.getElementById('sec-norm').scrollIntoView()">从第 1 关开始体验</button>
+      </div>
+
+      <div class="pipeline-strip">
+        <a class="pipe-step" href="#sec-norm">
+          <div class="pipe-num">STEP 01</div>
+          <div class="pipe-title">双层文本规范化</div>
+          <div class="pipe-desc">强折叠文本用于容错召回，保真文本用于精排护栏</div>
+        </a>
+        <a class="pipe-step" href="#sec-guardrail">
+          <div class="pipe-num">STEP 02</div>
+          <div class="pipe-title">纯 CPU 精排 + 变式护栏</div>
+          <div class="pipe-desc">4-gram BLEU + 编辑距离 + 数字/反义词翻转拦截</div>
+        </a>
+        <a class="pipe-step" href="#sec-singlehop">
+          <div class="pipe-num">STEP 03</div>
+          <div class="pipe-title">单跳归组（Single-Hop）</div>
+          <div class="pipe-desc">明确重复直挂最高分组，跨组冲突与疑似题隔离复核</div>
+        </a>
+        <a class="pipe-step" href="#sec-pool">
+          <div class="pipe-num">STEP 04</div>
+          <div class="pipe-title">代表样本池（≤ 10）</div>
+          <div class="pipe-desc">优先覆盖 kept、移出 discarded，按 group_id 聚合打分</div>
+        </a>
+      </div>
+    </section>
+
+    <!-- Section 0: Real-time Ball Stream Dedup & Grouping Animation -->
+    <section class="section" id="sec-ball-sim">
+      <div class="section-head">
+        <div>
+          <div class="section-tag">Live Simulation · 题目流实时检测与归组</div>
+          <h2>小球实时流：逐题扫描、查重、变式拦截与单跳归组</h2>
+          <div class="section-sub">每颗小球代表一道实时进入的题目，经过中央查重检测门后自动落入对应题组、变式分支或疑似复核队列。</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="sim-toggle">⏸ 暂停</button>
+          <button class="btn" id="sim-speed">速度：1x 流畅</button>
+          <button class="btn" id="sim-add-new">+ 新题</button>
+          <button class="btn" id="sim-add-dup">+ 重复题</button>
+          <button class="btn" id="sim-add-var">+ 变式题</button>
+          <button class="btn" id="sim-add-sus">+ 疑似题</button>
+          <button class="btn" id="sim-reset">重置</button>
+        </div>
+      </div>
+
+      <div class="ball-sim-wrap">
+        <div class="ball-canvas-box">
+          <canvas id="ball-sim-canvas"></canvas>
+        </div>
+        <div class="ball-sidebar">
+          <div>
+            <div style="font-weight:800;font-size:13.5px;margin-bottom:6px;">实时引擎统计</div>
+            <div class="sim-kpi"><span>已处理 / 题组</span><strong><span id="sim-st-total">0</span> 题 · <span id="sim-st-groups" style="color:var(--blue);">0</span> 组</strong></div>
+            <div class="sim-kpi"><span>重复 / 变式 / 疑似</span><strong><span id="sim-st-dup" style="color:var(--red);">0</span> / <span id="sim-st-var" style="color:var(--violet);">0</span> / <span id="sim-st-sus" style="color:var(--amber);">0</span></strong></div>
+          </div>
+          <div>
+            <div style="font-weight:700;font-size:12px;color:var(--subtle);margin-bottom:5px;">当前检索比对（Top-K 候选）</div>
+            <div class="sim-compare-list" id="sim-compare">
+              <span class="muted" style="font-size:12px;">等待题目进入查重门...</span>
+            </div>
+          </div>
+          <div>
+            <div style="font-weight:700;font-size:12px;color:var(--subtle);margin-bottom:5px;">最新判定</div>
+            <div class="sim-log" id="sim-log">等待第一道题目小球进入检测门...</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 1: Two-tier Normalization -->
+    <section class="section" id="sec-norm">
+      <div class="section-head">
+        <div>
+          <div class="section-tag">Step 01 · Two-Tier Normalization v1</div>
+          <h2>双层文本规范化：召回求全，精排求准</h2>
+          <div class="section-sub">安全剥离 HTML 与嵌套 LaTeX，同步产出两份用途截然不同的规范化文本。</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn active" data-norm-case="0">例 1：嵌套 LaTeX 数列</button>
+          <button class="btn" data-norm-case="1">例 2：HTML 富文本 + 排版噪音</button>
+          <button class="btn" data-norm-case="2">例 3：根式与不等式</button>
+        </div>
+      </div>
+
+      <div class="norm-flow">
+        <div>
+          <div class="q-label" style="margin-bottom:8px;">原始输入题干（raw_text）</div>
+          <div class="code-box" id="norm-raw"></div>
+        </div>
+        <div class="norm-arrow" style="text-align:center;font-size:26px;color:var(--blue);font-weight:900;">➔</div>
+        <div class="norm-outputs">
+          <div class="norm-card" id="card-recall">
+            <div class="norm-card-title">
+              <span>① 召回文本（recall_text · 强折叠）</span>
+              <span class="badge badge-blue">送入本地检索索引</span>
+            </div>
+            <div class="norm-text" id="norm-recall"></div>
+          </div>
+          <div class="norm-card" id="card-rerank">
+            <div class="norm-card-title">
+              <span>② 精排文本（rerank_text · 保真）</span>
+              <span class="badge badge-violet">送入纯 CPU 打分 + 变式护栏</span>
+            </div>
+            <div class="norm-text" id="norm-rerank"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: CPU Scoring + Guardrails -->
+    <section class="section" id="sec-guardrail">
+      <div class="section-head">
+        <div>
+          <div class="section-tag">Step 02 · Pure CPU Rerank &amp; Guardrails</div>
+          <h2>纯 CPU 高精度精排 + 变式护栏</h2>
+          <div class="section-sub">切换不同题对，观察字面分很高时护栏如何精准拦下“改数字”或“反义翻转”的变式题。</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn active" data-score-case="0">场景 A：排版不同的真重复题</button>
+          <button class="btn" data-score-case="1">场景 B：数字常量改动（变式）</button>
+          <button class="btn" data-score-case="2">场景 C：反义词/符号翻转（变式）</button>
+        </div>
+      </div>
+
+      <div class="pair-grid">
+        <div class="q-card">
+          <div class="q-label">题库中已有原题（Group #1042）</div>
+          <div class="q-body" id="score-q1"></div>
+        </div>
+        <div class="q-card">
+          <div class="q-label">实时待查新题（Incoming）</div>
+          <div class="q-body" id="score-q2"></div>
+        </div>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="meter-list">
+          <div>
+            <div class="meter-row-top">
+              <span>对称 4-gram 字符 BLEU</span>
+              <span id="m-bleu-val">0.00</span>
+            </div>
+            <div class="meter-track"><div class="meter-fill" id="m-bleu-bar"></div></div>
+          </div>
+          <div>
+            <div class="meter-row-top">
+              <span>rapidfuzz 滑动编辑距离相似度</span>
+              <span id="m-edit-val">0.00</span>
+            </div>
+            <div class="meter-track"><div class="meter-fill" id="m-edit-bar"></div></div>
+          </div>
+          <div>
+            <div class="meter-row-top">
+              <span>综合原始分（含长度比平滑惩罚）</span>
+              <span id="m-raw-val">0.00</span>
+            </div>
+            <div class="meter-track"><div class="meter-fill" id="m-raw-bar"></div></div>
+          </div>
+        </div>
+
+        <div class="verdict-box" id="verdict-box">
+          <div>
+            <div class="verdict-title">最终判定（Verdict）</div>
+            <div class="verdict-main" id="verdict-main"></div>
+          </div>
+          <div class="verdict-detail" id="verdict-detail"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Single-Hop Grouping Router -->
+    <section class="section" id="sec-singlehop">
+      <div class="section-head">
+        <div>
+          <div class="section-tag">Step 03 · Single-Hop Grouping</div>
+          <h2>单跳归组：实时入库的安全分流机制</h2>
+          <div class="section-sub">点击不同类型的新题，观察事务级咨询锁保护下的实时归组路径。</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn active" data-hop-step="0">① 全新题目（unique）</button>
+          <button class="btn" data-hop-step="1">② 明确重复（命中 G1）</button>
+          <button class="btn" data-hop-step="2">③ 跨组冲突（同时命中 G1 &amp; G2）</button>
+          <button class="btn" data-hop-step="3">④ 疑似重复（灰色阈值）</button>
+        </div>
+      </div>
+
+      <div class="hop-layout">
+        <svg class="svg-stage" id="svg-singlehop" viewBox="0 0 640 290"></svg>
+        <div class="hop-detail-card">
+          <div>
+            <span class="badge badge-blue" id="hop-badge" style="margin-bottom:10px;">处理动作</span>
+            <div class="hop-detail-title" id="hop-title"></div>
+            <div class="hop-detail-body" id="hop-body" style="margin-top:10px;"></div>
+          </div>
+          <div class="hop-rule-pill" id="hop-rule"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Representative Pool -->
+    <section class="section" id="sec-pool">
+      <div class="section-head">
+        <div>
+          <div class="section-tag">Step 04 · Representative Pool ≤ 10</div>
+          <h2>题组代表样本池（每组索引上限 10 条）</h2>
+          <div class="section-sub">主库保存全量 24 道成员，搜索索引按优先级精选 ≤ 10 条代表样本，避免热门题组挤占 Top-K 召回名额。</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="btn-pool-all">查看主库全量（24 条）</button>
+          <button class="btn btn-primary" id="btn-pool-select">⚡ 执行代表样本重算（≤ 10 条）</button>
+        </div>
+      </div>
+
+      <div class="pool-layout">
+        <div class="member-grid" id="member-grid"></div>
+        <div class="pool-stats">
+          <div style="font-weight:800;font-size:15px;margin-bottom:10px;">代表样本筛选规则</div>
+          <div class="stat-line">
+            <span>题库（SQLite）总成员</span>
+            <strong>24 条（完整持久化）</strong>
+          </div>
+          <div class="stat-line">
+            <span>已确认保留（kept）</span>
+            <strong style="color:var(--green);">4 条 → 100% 优先入选</strong>
+          </div>
+          <div class="stat-line">
+            <span>已废弃（discarded）</span>
+            <strong style="color:var(--red);">5 条 → 移出索引</strong>
+          </div>
+          <div class="stat-line">
+            <span>普通有效（active）补齐</span>
+            <strong style="color:var(--blue);">从 15 条中精选 6 条</strong>
+          </div>
+          <div class="stat-line">
+            <span>最终写入搜索索引数量</span>
+            <strong id="pool-indexed-count" style="color:var(--blue);">10 条（4 kept + 6 active）</strong>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="footer-note">
+      Question Dedup Lite · SQLite + 本地内存索引
+    </div>
+  </main>
+
+  <script>
+    // ================= Step 1: Two-tier Normalization =================
+    const normCases = [
+      {
+        raw: `<p>已知等差数列 $\\{a_n\\}$ 满足 $a_1 = 1, d = 2$，求 $\\frac{1}{2}a_5$ 的值。</p>`,
+        recall: `已知等差数列 an 满足 a1 1 d 2 求 1 2 a5 的值`,
+        rerank: `已知等差数列{a_n}满足a_1=1,d=2,求(1)/(2)a_5的值`
+      },
+      {
+        raw: `<div class="stem">12. （2025模拟）若函数 <b>f(x) = x<sup>2</sup> - 4x + 3</b>，则其<u>最小值</u>为（&nbsp;&nbsp;）</div>`,
+        recall: `若函数 f x x 2 4x 3 则其 最小值 为`,
+        rerank: `若函数f(x)=x^2-4x+3,则其最小值为()`
+      },
+      {
+        raw: `解不等式：$\\sqrt{2x - 1} \\le 3$，并写出解集区间。`,
+        recall: `解不等式 sqrt 2x 1 le 3 并写出解集区间`,
+        rerank: `解不等式:sqrt(2x-1)<=3,并写出解集区间`
+      }
+    ];
+
+    function renderNormCase(idx) {
+      const c = normCases[idx];
+      document.getElementById("norm-raw").textContent = c.raw;
+      document.getElementById("norm-recall").textContent = c.recall;
+      document.getElementById("norm-rerank").textContent = c.rerank;
+      ["card-recall", "card-rerank"].forEach(id => {
+        const el = document.getElementById(id);
+        el.classList.remove("flash");
+        void el.offsetWidth;
+        el.classList.add("flash");
+      });
+      document.querySelectorAll("[data-norm-case]").forEach(btn => {
+        btn.classList.toggle("active", Number(btn.dataset.normCase) === idx);
+      });
+    }
+    document.querySelectorAll("[data-norm-case]").forEach(btn => {
+      btn.addEventListener("click", () => renderNormCase(Number(btn.dataset.normCase)));
+    });
+    renderNormCase(0);
+
+    // ================= Step 2: Scoring + Guardrails =================
+    const scoreCases = [
+      {
+        q1: `已知等差数列 <span class="hl-same">{a_n}</span> 满足 <span class="hl-same">a_1 = 1, d = 2</span>，求 <span class="hl-same">a_5</span> 的值。`,
+        q2: `设等差数列 <span class="hl-same">a_n</span> 中 <span class="hl-same">a_1=1，公差 d=2</span>，则 <span class="hl-same">a_5</span> 等于多少？`,
+        bleu: 0.91, edit: 0.95, raw: 0.93,
+        color: "#059669", bg: "#ecfdf5", border: "#34d399",
+        verdict: "✅ 明确重复（confirmed_duplicate）",
+        detail: "精排综合分 0.93 ≥ 阈值，且未触发数字或反义护栏 → 单跳直接挂入 Group #1042。"
+      },
+      {
+        q1: `已知等差数列 {a_n} 满足 <span class="hl-diff">a_1 = 1, d = 2</span>，求 <span class="hl-diff">a_5</span> 的值。`,
+        q2: `已知等差数列 {a_n} 满足 <span class="hl-diff">a_1 = 3, d = 5</span>，求 <span class="hl-diff">a_8</span> 的值。`,
+        bleu: 0.86, edit: 0.91, raw: 0.89,
+        color: "#d97706", bg: "#fffbeb", border: "#fbbf24",
+        verdict: "🛡 护栏拦截 → 相似变式题（Variant）",
+        detail: "字面原始分高达 0.89，但「数字常量护栏」检测到核心数值集合 {1,2,5} ≠ {3,5,8}，降级拦截并推荐为举一反三变式题。"
+      },
+      {
+        q1: `若函数 f(x) = x^2 - 4x + 3 在区间 [0, 3] 上，求其<span class="hl-diff">最小值</span>。`,
+        q2: `若函数 f(x) = x^2 - 4x + 3 在区间 [0, 3] 上，求其<span class="hl-diff">最大值</span>。`,
+        bleu: 0.90, edit: 0.94, raw: 0.92,
+        color: "#7c3aed", bg: "#f5f3ff", border: "#c4b5fd",
+        verdict: "🛡 护栏拦截 → 反义翻转变式（Variant）",
+        detail: "字面原始分高达 0.92，但「反义词/符号翻转护栏」捕获“最小值 ↔ 最大值”极性反转，拒绝误判为重复题。"
+      }
+    ];
+
+    function renderScoreCase(idx) {
+      const s = scoreCases[idx];
+      document.getElementById("score-q1").innerHTML = s.q1;
+      document.getElementById("score-q2").innerHTML = s.q2;
+      document.getElementById("m-bleu-val").textContent = s.bleu.toFixed(2);
+      document.getElementById("m-edit-val").textContent = s.edit.toFixed(2);
+      document.getElementById("m-raw-val").textContent = s.raw.toFixed(2);
+      document.getElementById("m-bleu-bar").style.width = (s.bleu * 100) + "%";
+      document.getElementById("m-edit-bar").style.width = (s.edit * 100) + "%";
+      document.getElementById("m-raw-bar").style.width = (s.raw * 100) + "%";
+      document.getElementById("m-raw-bar").style.background = s.color;
+
+      const vb = document.getElementById("verdict-box");
+      vb.style.background = s.bg;
+      vb.style.borderColor = s.border;
+      document.getElementById("verdict-main").textContent = s.verdict;
+      document.getElementById("verdict-main").style.color = s.color;
+      document.getElementById("verdict-detail").textContent = s.detail;
+
+      document.querySelectorAll("[data-score-case]").forEach(btn => {
+        btn.classList.toggle("active", Number(btn.dataset.scoreCase) === idx);
+      });
+    }
+    document.querySelectorAll("[data-score-case]").forEach(btn => {
+      btn.addEventListener("click", () => renderScoreCase(Number(btn.dataset.scoreCase)));
+    });
+    renderScoreCase(0);
+
+    // ================= Step 3: Single-Hop Grouping Router =================
+    const hopSteps = [
+      {
+        badge: "unique · 新建独立题组",
+        badgeClass: "badge badge-blue",
+        title: "无相似命中 → 即时新建题组 G3",
+        body: "待入库新题 N 与已有题组 G1、G2 均未达到相似阈值。系统立即为其创建独立题组 G3 并写入搜索索引，单题也能立刻被后续查重命中。",
+        rule: "并发保护：通过事务级咨询锁防止相同新题高并发双建组。",
+        svg: `
+          <rect x="24" y="34" width="170" height="175" rx="14" fill="#eff6ff" stroke="#93c5fd" stroke-width="2"/>
+          <text x="109" y="60" text-anchor="middle" font-size="13" font-weight="800" fill="#1d4ed8">已有题组 G1</text>
+          <circle cx="76" cy="128" r="22" fill="#2563eb"/><text x="76" y="133" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">A1</text>
+          <circle cx="142" cy="128" r="22" fill="#3b82f6"/><text x="142" y="133" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">A2</text>
+
+          <rect x="235" y="34" width="170" height="175" rx="14" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="2"/>
+          <text x="320" y="60" text-anchor="middle" font-size="13" font-weight="800" fill="#6d28d9">已有题组 G2</text>
+          <circle cx="288" cy="128" r="22" fill="#7c3aed"/><text x="288" y="133" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">C1</text>
+          <circle cx="352" cy="128" r="22" fill="#8b5cf6"/><text x="352" y="133" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">C2</text>
+
+          <rect x="446" y="34" width="170" height="175" rx="14" fill="#ecfdf5" stroke="#10b981" stroke-width="2.5"/>
+          <text x="531" y="60" text-anchor="middle" font-size="13" font-weight="800" fill="#047857">新建题组 G3</text>
+          <circle cx="531" cy="128" r="26" fill="#059669"/><text x="531" y="133" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">新题 N</text>
+
+          <text x="320" y="254" text-anchor="middle" font-size="13" font-weight="700" fill="#475569">无重复命中 → 独立成组并同步写入代表样本索引</text>
+        `
+      },
+      {
+        badge: "confirmed_duplicate · 单跳直挂",
+        badgeClass: "badge badge-green",
+        title: "明确命中 G1 → 单跳直接挂入最高分组",
+        body: "新题 X 精排得分 0.93 且未触发变式护栏，明确命中已有题组 G1。系统加锁后直接将 X 挂入 G1，并按需刷新 G1 的代表样本池。",
+        rule: "处理策略：支持 on_duplicate='attach'（归组保留）或 'reject'（拒绝入库）。",
+        svg: `
+          <rect x="34" y="28" width="250" height="210" rx="16" fill="#ecfdf5" stroke="#10b981" stroke-width="2.5"/>
+          <text x="159" y="54" text-anchor="middle" font-size="14" font-weight="800" fill="#047857">题组 G1（+X 单跳直挂）</text>
+          <circle cx="105" cy="116" r="22" fill="#2563eb"/><text x="105" y="121" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">A1</text>
+          <circle cx="205" cy="116" r="22" fill="#3b82f6"/><text x="205" y="121" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">A2</text>
+          <circle cx="205" cy="192" r="24" fill="#059669"/><text x="205" y="197" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">X</text>
+          <line x1="205" y1="138" x2="205" y2="168" stroke="#059669" stroke-width="3"/>
+          <text x="248" y="160" font-size="12" font-weight="800" fill="#047857">0.93</text>
+
+          <rect x="366" y="42" width="230" height="175" rx="16" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="2"/>
+          <text x="481" y="70" text-anchor="middle" font-size="14" font-weight="800" fill="#6d28d9">已有题组 G2（不受影响）</text>
+          <circle cx="436" cy="136" r="22" fill="#7c3aed"/><text x="436" y="141" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">C1</text>
+          <circle cx="526" cy="136" r="22" fill="#8b5cf6"/><text x="526" y="141" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">C2</text>
+
+          <text x="320" y="268" text-anchor="middle" font-size="13" font-weight="700" fill="#047857">单跳归组完成，耗时毫秒级</text>
+        `
+      },
+      {
+        badge: "跨组冲突 · 绝不自动合组",
+        badgeClass: "badge badge-red",
+        title: "同时明确命中 G1 与 G2 → 挂最高分组 + 转人工合组",
+        body: "新题 B 同时与 G1（0.89）和 G2（0.86）达到明确重复阈值。单跳机制只把 B 挂入得分更高的 G1，绝不自动合并 G1 与 G2，同时记录跨组冲突供人工审核。",
+        rule: "安全边界：自动归组严格限定在单跳内，跨组合并交由人工确认。",
+        svg: `
+          <rect x="28" y="28" width="238" height="205" rx="16" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
+          <text x="147" y="54" text-anchor="middle" font-size="13" font-weight="800" fill="#1d4ed8">G1（B 挂入最高分组 0.89）</text>
+          <circle cx="92" cy="112" r="21" fill="#2563eb"/><text x="92" y="117" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">A1</text>
+          <circle cx="192" cy="112" r="21" fill="#3b82f6"/><text x="192" y="117" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">A2</text>
+          <circle cx="192" cy="188" r="23" fill="#059669"/><text x="192" y="193" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">B</text>
+          <line x1="192" y1="133" x2="192" y2="165" stroke="#059669" stroke-width="3"/>
+
+          <rect x="378" y="28" width="234" height="205" rx="16" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2"/>
+          <text x="495" y="54" text-anchor="middle" font-size="13" font-weight="800" fill="#6d28d9">G2（保持独立不被自动吞并）</text>
+          <circle cx="445" cy="134" r="21" fill="#7c3aed"/><text x="445" y="139" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">C1</text>
+          <circle cx="545" cy="134" r="21" fill="#8b5cf6"/><text x="545" y="139" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">C2</text>
+
+          <line x1="215" y1="188" x2="424" y2="140" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="6 5"/>
+          <rect x="242" y="246" width="166" height="32" rx="10" fill="#fef2f2" stroke="#f87171"/>
+          <text x="325" y="267" text-anchor="middle" font-size="12" font-weight="800" fill="#b91c1c">生成人工合组复核单</text>
+        `
+      },
+      {
+        badge: "suspected_duplicate · 隔离复核",
+        badgeClass: "badge badge-amber",
+        title: "疑似重复（0.76）→ 独立建组 + 写入疑似复核队列",
+        body: "新题 S 落在疑似阈值区间，不直接塞入 G1。系统先为 S 创建独立题组 G3，并同步生成一条疑似复核任务，人工确认前绝不污染 G1。",
+        rule: "可在复核队列决定保留独立题组或合并题组。",
+        svg: `
+          <rect x="34" y="34" width="228" height="190" rx="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="2"/>
+          <text x="148" y="60" text-anchor="middle" font-size="14" font-weight="800" fill="#1d4ed8">G1（保持纯净不被污染）</text>
+          <circle cx="102" cy="136" r="22" fill="#2563eb"/><text x="102" y="141" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">A1</text>
+          <circle cx="194" cy="136" r="22" fill="#3b82f6"/><text x="194" y="141" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">A2</text>
+
+          <rect x="372" y="34" width="234" height="190" rx="16" fill="#fffbeb" stroke="#f59e0b" stroke-width="2.5"/>
+          <text x="489" y="60" text-anchor="middle" font-size="14" font-weight="800" fill="#b45309">独立新组 G3（待复核）</text>
+          <circle cx="489" cy="126" r="25" fill="#d97706"/><text x="489" y="131" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">S</text>
+          <rect x="412" y="170" width="154" height="32" rx="8" fill="#ffffff" stroke="#fbbf24"/>
+          <text x="489" y="191" text-anchor="middle" font-size="12" font-weight="800" fill="#92400e">写入疑似复核队列</text>
+
+          <line x1="262" y1="130" x2="372" y2="130" stroke="#f59e0b" stroke-width="2.5" stroke-dasharray="6 4"/>
+          <text x="317" y="120" text-anchor="middle" font-size="12" font-weight="800" fill="#b45309">0.76</text>
+        `
+      }
+    ];
+
+    function renderHopStep(idx) {
+      const s = hopSteps[idx];
+      document.getElementById("svg-singlehop").innerHTML = s.svg;
+      const badge = document.getElementById("hop-badge");
+      badge.textContent = s.badge;
+      badge.className = s.badgeClass;
+      document.getElementById("hop-title").textContent = s.title;
+      document.getElementById("hop-body").textContent = s.body;
+      document.getElementById("hop-rule").textContent = s.rule;
+      document.querySelectorAll("[data-hop-step]").forEach(btn => {
+        btn.classList.toggle("active", Number(btn.dataset.hopStep) === idx);
+      });
+    }
+    document.querySelectorAll("[data-hop-step]").forEach(btn => {
+      btn.addEventListener("click", () => renderHopStep(Number(btn.dataset.hopStep)));
+    });
+    renderHopStep(0);
+
+    // ================= Step 4: Representative Pool <= 10 =================
+    const members = Array.from({ length: 24 }, (_, i) => {
+      const id = i + 1;
+      if ([1, 2, 5, 9].includes(id)) return { id, status: "kept" };
+      if ([4, 11, 16, 20, 23].includes(id)) return { id, status: "discarded" };
+      return { id, status: "active" };
+    });
+
+    function renderPool(filtered) {
+      const grid = document.getElementById("member-grid");
+      let activeTaken = 0;
+      grid.innerHTML = "";
+      members.forEach(m => {
+        let selected = false;
+        if (filtered) {
+          if (m.status === "kept") selected = true;
+          else if (m.status === "active" && activeTaken < 6) {
+            selected = true;
+            activeTaken++;
+          }
+        }
+        const div = document.createElement("div");
+        div.className = `member-chip m-${m.status}` + (filtered ? (selected ? " m-selected" : " m-dim") : "");
+        const label = m.status === "kept" ? "kept" : (m.status === "discarded" ? "discarded" : "active");
+        div.innerHTML = `Q${String(m.id).padStart(2, "0")}<small>${label}</small>`;
+        grid.appendChild(div);
+      });
+      document.getElementById("pool-indexed-count").textContent = filtered
+        ? "10 条（4 kept + 6 active，已移出 discarded）"
+        : "24 条（未筛选）";
+    }
+    document.getElementById("btn-pool-all").addEventListener("click", () => renderPool(false));
+    document.getElementById("btn-pool-select").addEventListener("click", () => renderPool(true));
+    renderPool(true);
+
+    // ================= Auto Tour =================
+    let tourTimer = null;
+    document.getElementById("btn-auto-tour").addEventListener("click", () => {
+      if (tourTimer) {
+        clearInterval(tourTimer);
+        tourTimer = null;
+        document.getElementById("btn-auto-tour").textContent = "▶ 一键自动巡演全链路";
+        return;
+      }
+      const actions = [
+        () => { document.getElementById("sec-norm").scrollIntoView(); renderNormCase(0); },
+        () => renderNormCase(1),
+        () => { document.getElementById("sec-guardrail").scrollIntoView(); renderScoreCase(0); },
+        () => renderScoreCase(1),
+        () => renderScoreCase(2),
+        () => { document.getElementById("sec-singlehop").scrollIntoView(); renderHopStep(0); },
+        () => renderHopStep(1),
+        () => renderHopStep(2),
+        () => renderHopStep(3),
+        () => { document.getElementById("sec-pool").scrollIntoView(); renderPool(false); },
+        () => renderPool(true),
+      ];
+      let step = 0;
+      document.getElementById("btn-auto-tour").textContent = "⏹ 停止自动巡演";
+      actions[0]();
+      step = 1;
+      tourTimer = setInterval(() => {
+        if (step >= actions.length) {
+          clearInterval(tourTimer);
+          tourTimer = null;
+          document.getElementById("btn-auto-tour").textContent = "▶ 重新播放自动巡演";
+          return;
+        }
+        actions[step++]();
+      }, 2400);
+    });
+
+    // ================= Section 0: Real-time Ball Stream Simulation =================
+    (function initBallSim() {
+      const canvas = document.getElementById("ball-sim-canvas");
+      const ctx = canvas.getContext("2d");
+      const W = 860;
+      const H = 360;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      ctx.scale(dpr, dpr);
+
+      const GATE_X = 275;
+      const TRACK_Y = 104;
+      const PALETTE = [
+        { fill: "#38bdf8", stroke: "#bae6fd", bg: "rgba(56,189,248,0.14)", name: "等差数列" },
+        { fill: "#34d399", stroke: "#a7f3d0", bg: "rgba(52,211,153,0.14)", name: "二次函数" },
+        { fill: "#a78bfa", stroke: "#ddd6fe", bg: "rgba(167,139,250,0.14)", name: "解析几何" },
+        { fill: "#fb7185", stroke: "#fecdd3", bg: "rgba(251,113,133,0.14)", name: "立体几何" },
+      ];
+      const GROUP_SLOTS = [
+        { x: 455, y: 120 },
+        { x: 635, y: 120 },
+        { x: 455, y: 266 },
+        { x: 635, y: 266 },
+      ];
+      const REVIEW_BOX = { x: 785, y: 192 };
+
+      let running = true;
+      let speedScale = 1.0;
+      let qSeq = 1;
+      let groups = [];
+      let flying = [];
+      let beams = [];
+      let scorePopups = [];
+      let reviewBalls = [];
+      let gatePulse = { color: "#38bdf8", alpha: 0, label: "" };
+      let stats = { total: 0, dup: 0, variant: 0, sus: 0 };
+      let lastAutoSpawn = 0;
+
+      const scriptQueue = ["unique", "unique", "dup", "variant", "dup", "unique", "sus", "dup", "variant", "unique", "dup"];
+      let scriptIdx = 0;
+
+      function renderComparePanel(qId, rows, note) {
+        const box = document.getElementById("sim-compare");
+        if (!rows || rows.length === 0) {
+          box.innerHTML = `<div style="font-size:12px;color:#64748b;">Q${qId}：题库尚无候选组，直接建新组</div>`;
+          return;
+        }
+        box.innerHTML = rows.map(r => `
+          <div class="sim-cmp-row">
+            <span style="min-width:26px;color:#0f172a;">G${r.gid}</span>
+            <div class="sim-cmp-bar"><div class="sim-cmp-fill" style="width:${r.score}%;background:${r.color};"></div></div>
+            <span style="min-width:34px;text-align:right;color:${r.color};">${r.score}%</span>
+            ${r.tag ? `<span style="font-size:10px;padding:1px 5px;border-radius:999px;background:${r.tagBg};color:${r.color};">${r.tag}</span>` : ""}
+          </div>
+        `).join("") + (note ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">${note}</div>` : "");
+      }
+
+      function updateStats(msg) {
+        document.getElementById("sim-st-total").textContent = stats.total;
+        document.getElementById("sim-st-groups").textContent = groups.length;
+        document.getElementById("sim-st-dup").textContent = stats.dup;
+        document.getElementById("sim-st-var").textContent = stats.variant;
+        document.getElementById("sim-st-sus").textContent = stats.sus;
+        if (msg) document.getElementById("sim-log").textContent = msg;
+      }
+
+      function spawnBall(kind) {
+        if (kind === "dup" && groups.length === 0) kind = "unique";
+        if (kind === "variant" && groups.length === 0) kind = "unique";
+        if (kind === "unique" && groups.length >= GROUP_SLOTS.length) kind = "dup";
+
+        let targetGroup = null;
+        let colorObj = PALETTE[groups.length % PALETTE.length];
+        if (kind === "dup") {
+          targetGroup = groups[Math.floor(Math.random() * groups.length)];
+          colorObj = targetGroup.color;
+        } else if (kind === "variant") {
+          targetGroup = groups[Math.floor(Math.random() * groups.length)];
+          colorObj = targetGroup.color;
+        } else if (kind === "sus") {
+          colorObj = { fill: "#fbbf24", stroke: "#fef3c7", bg: "rgba(251,191,36,0.16)", name: "疑似题" };
+        }
+
+        flying.push({
+          id: qSeq++,
+          kind,
+          color: colorObj,
+          targetGroup,
+          phase: "approach",
+          t: 0,
+          guardrailFlipped: false,
+          x: -24,
+          y: TRACK_Y,
+          startX: GATE_X,
+          startY: TRACK_Y,
+          endX: GATE_X,
+          endY: TRACK_Y,
+        });
+      }
+
+      function resetSim() {
+        qSeq = 1;
+        groups = [];
+        flying = [];
+        beams = [];
+        scorePopups = [];
+        reviewBalls = [];
+        stats = { total: 0, dup: 0, variant: 0, sus: 0 };
+        scriptIdx = 0;
+        gatePulse = { color: "#38bdf8", alpha: 0, label: "" };
+        document.getElementById("sim-compare").innerHTML = `<span class="muted" style="font-size:12px;">等待题目进入查重门...</span>`;
+        updateStats("画布已重置，正在等待新题小球进入检测门...");
+        spawnBall("unique");
+      }
+
+      function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+      function easeInOutQuad(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
+
+      function tick(ts) {
+        if (running) {
+          const spawnInterval = 2250 / speedScale;
+          if (ts - lastAutoSpawn > spawnInterval && flying.length < 2) {
+            lastAutoSpawn = ts;
+            const nextKind = scriptQueue[scriptIdx % scriptQueue.length];
+            scriptIdx++;
+            if (groups.length >= GROUP_SLOTS.length && stats.total >= 14) {
+              resetSim();
+            } else {
+              spawnBall(nextKind);
+            }
+          }
+
+          gatePulse.alpha = Math.max(0, gatePulse.alpha - 0.018 * speedScale);
+          beams.forEach(b => b.alpha -= 0.018 * speedScale);
+          beams = beams.filter(b => b.alpha > 0);
+          scorePopups.forEach(p => p.alpha -= 0.015 * speedScale);
+          scorePopups = scorePopups.filter(p => p.alpha > 0);
+          groups.forEach(g => { g.bounce = Math.max(0, g.bounce - 0.05 * speedScale); });
+
+          for (let i = flying.length - 1; i >= 0; i--) {
+            const b = flying[i];
+            if (b.phase === "approach") {
+              b.t += 0.028 * speedScale;
+              b.x = -24 + (GATE_X + 24) * easeOutCubic(Math.min(1, b.t));
+              b.y = TRACK_Y;
+              if (b.t >= 1) {
+                b.phase = "scan";
+                b.t = 0;
+                // Multi-way recall fan-out beams & candidate score popups
+                const cmpRows = [];
+                groups.forEach((g) => {
+                  let sc = 18 + ((b.id * 17 + g.id * 13) % 24);
+                  let beamCol = "rgba(148,163,184,0.65)";
+                  let textCol = "#94a3b8";
+                  let badgeCol = "#64748b";
+                  let tag = "";
+                  let tagBg = "#f1f5f9";
+                  if (b.kind === "dup" && b.targetGroup && g.id === b.targetGroup.id) {
+                    sc = 92 + (b.id % 6);
+                    beamCol = "#38bdf8";
+                    textCol = "#38bdf8";
+                    badgeCol = "#2563eb";
+                    tag = "命中";
+                    tagBg = "#eff6ff";
+                  } else if (b.kind === "variant" && b.targetGroup && g.id === b.targetGroup.id) {
+                    sc = 91;
+                    beamCol = "#fbbf24";
+                    textCol = "#fbbf24";
+                    badgeCol = "#d97706";
+                    tag = "待护栏校验";
+                    tagBg = "#fffbeb";
+                  } else if (b.kind === "sus" && g.id === groups[0].id) {
+                    sc = 76;
+                    beamCol = "#fb923c";
+                    textCol = "#fb923c";
+                    badgeCol = "#d97706";
+                    tag = "疑似";
+                    tagBg = "#fffbeb";
+                  }
+                  beams.push({ x1: GATE_X, y1: TRACK_Y, x2: g.x, y2: g.y, color: beamCol, alpha: 1 });
+                  scorePopups.push({
+                    gid: g.id,
+                    x: g.x,
+                    y: g.y - 62,
+                    text: `G${g.id}: ${sc}%`,
+                    color: textCol,
+                    alpha: 1,
+                    isTarget: b.targetGroup && g.id === b.targetGroup.id,
+                  });
+                  cmpRows.push({ gid: g.id, score: sc, color: badgeCol, tag, tagBg });
+                });
+                cmpRows.sort((a, c) => c.score - a.score);
+                b.cmpRows = cmpRows.slice(0, 3);
+
+                if (b.kind === "unique") {
+                  gatePulse = { color: "#34d399", alpha: 1, label: "召回比对均低分 · 建新组" };
+                  renderComparePanel(b.id, b.cmpRows, "最高分低于阈值 → 判定为独立新题");
+                } else if (b.kind === "dup") {
+                  gatePulse = { color: "#38bdf8", alpha: 1, label: `Top-K 最高命中 G${b.targetGroup.id}` };
+                  renderComparePanel(b.id, b.cmpRows, `单跳直挂最高分组 G${b.targetGroup.id}`);
+                } else if (b.kind === "variant") {
+                  gatePulse = { color: "#fbbf24", alpha: 1, label: "原始 91% → 护栏校验中..." };
+                  renderComparePanel(b.id, b.cmpRows, "字面分 91%，正在执行数字/反义护栏...");
+                } else {
+                  gatePulse = { color: "#fb923c", alpha: 1, label: "疑似 76% → 进复核队列" };
+                  renderComparePanel(b.id, b.cmpRows, "落在灰色区间 → 独立建组 + 人工复核");
+                }
+              }
+            } else if (b.phase === "scan") {
+              b.t += 0.025 * speedScale;
+              // Two-stage guardrail flip for variant ball halfway through scan
+              if (b.kind === "variant" && !b.guardrailFlipped && b.t >= 0.52) {
+                b.guardrailFlipped = true;
+                gatePulse = { color: "#fbbf24", alpha: 1, label: "🛡 护栏拦截：数字/反义冲突" };
+                scorePopups.forEach(p => {
+                  if (p.isTarget) {
+                    p.text = "🛡 护栏拦截 · 变式";
+                    p.color = "#fbbf24";
+                    p.alpha = 1.15;
+                  }
+                });
+                if (b.cmpRows && b.cmpRows.length > 0) {
+                  b.cmpRows[0].tag = "🛡 护栏拦截";
+                  renderComparePanel(b.id, b.cmpRows, "捕获数字/反义冲突 → 降级为举一反三变式");
+                }
+              }
+              if (b.t >= 1) {
+                b.phase = "route";
+                b.t = 0;
+                b.startX = GATE_X;
+                b.startY = TRACK_Y;
+                if (b.kind === "unique") {
+                  const slot = GROUP_SLOTS[groups.length % GROUP_SLOTS.length];
+                  const newG = {
+                    id: groups.length + 1,
+                    x: slot.x,
+                    y: slot.y,
+                    color: b.color,
+                    balls: [],
+                    bounce: 0,
+                  };
+                  groups.push(newG);
+                  b.targetGroup = newG;
+                  b.endX = newG.x;
+                  b.endY = newG.y;
+                } else if (b.kind === "dup") {
+                  const count = b.targetGroup.balls.length;
+                  const angle = count * 1.45;
+                  const r = Math.min(34, 18 + count * 4);
+                  b.endX = b.targetGroup.x + Math.cos(angle) * r;
+                  b.endY = b.targetGroup.y + Math.sin(angle) * r;
+                } else if (b.kind === "variant") {
+                  b.endX = b.targetGroup.x + 64;
+                  b.endY = b.targetGroup.y - 38;
+                } else {
+                  b.endX = REVIEW_BOX.x;
+                  b.endY = REVIEW_BOX.y - 46 + (reviewBalls.length % 4) * 32;
+                }
+              }
+            } else if (b.phase === "route") {
+              b.t += 0.032 * speedScale;
+              const p = easeInOutQuad(Math.min(1, b.t));
+              const ctrlX = (b.startX + b.endX) / 2;
+              const ctrlY = Math.min(b.startY, b.endY) - 48;
+              const inv = 1 - p;
+              b.x = inv * inv * b.startX + 2 * inv * p * ctrlX + p * p * b.endX;
+              b.y = inv * inv * b.startY + 2 * inv * p * ctrlY + p * p * b.endY;
+
+              if (b.t >= 1) {
+                stats.total++;
+                if (b.kind === "unique") {
+                  b.targetGroup.balls.push({ id: b.id, x: b.endX, y: b.endY, color: b.color.fill, isVariant: false });
+                  b.targetGroup.bounce = 1;
+                  updateStats(`Q${b.id} 全库召回比对无高分命中 → 建立独立题组 G${b.targetGroup.id}`);
+                } else if (b.kind === "dup") {
+                  stats.dup++;
+                  b.targetGroup.balls.push({ id: b.id, x: b.endX, y: b.endY, color: b.color.fill, isVariant: false });
+                  b.targetGroup.bounce = 1;
+                  updateStats(`Q${b.id} 精排最高命中 G${b.targetGroup.id} → 单跳归组（共 ${b.targetGroup.balls.filter(x => !x.isVariant).length} 题）`);
+                } else if (b.kind === "variant") {
+                  stats.variant++;
+                  b.targetGroup.balls.push({ id: b.id, x: b.endX, y: b.endY, color: "#fbbf24", isVariant: true });
+                  b.targetGroup.bounce = 0.8;
+                  updateStats(`Q${b.id} 原始 91% 但触发数字/反义护栏 → 标记为 G${b.targetGroup.id} 相似变式`);
+                } else {
+                  stats.sus++;
+                  reviewBalls.push({ id: b.id, x: b.endX, y: b.endY });
+                  if (reviewBalls.length > 4) reviewBalls.shift();
+                  updateStats(`Q${b.id} 处于疑似区间（76%）→ 独立建组并推送至疑似复核队列`);
+                }
+                flying.splice(i, 1);
+              }
+            }
+          }
+        }
+
+        // Draw scene
+        ctx.clearRect(0, 0, W, H);
+
+        // Subtle dot grid
+        ctx.fillStyle = "rgba(148,163,184,0.14)";
+        for (let gx = 24; gx < W; gx += 32) {
+          for (let gy = 24; gy < H; gy += 32) {
+            ctx.beginPath();
+            ctx.arc(gx, gy, 1.1, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Conveyor track
+        ctx.strokeStyle = "#334155";
+        ctx.lineWidth = 3;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.moveTo(16, TRACK_Y);
+        ctx.lineTo(GATE_X - 36, TRACK_Y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "700 12px sans-serif";
+        ctx.fillText("实时题目流（每球 = 1 道题）", 22, TRACK_Y - 24);
+
+        // Detection Gate
+        ctx.save();
+        ctx.fillStyle = "rgba(15,23,42,0.92)";
+        ctx.strokeStyle = gatePulse.alpha > 0.1 ? gatePulse.color : "#38bdf8";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(GATE_X - 34, TRACK_Y - 46, 68, 92, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        if (gatePulse.alpha > 0.05) {
+          ctx.strokeStyle = gatePulse.color;
+          ctx.globalAlpha = gatePulse.alpha * 0.55;
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.arc(GATE_X, TRACK_Y, 44 + (1 - gatePulse.alpha) * 26, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "800 12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("查重检测门", GATE_X, TRACK_Y - 56);
+        ctx.fillStyle = "#7dd3fc";
+        ctx.font = "700 11px sans-serif";
+        ctx.fillText("精排+护栏", GATE_X, TRACK_Y + 64);
+
+        if (gatePulse.alpha > 0.05 && gatePulse.label) {
+          ctx.fillStyle = gatePulse.color;
+          ctx.font = "800 12.5px sans-serif";
+          ctx.fillText(gatePulse.label, GATE_X, TRACK_Y + 86);
+        }
+        ctx.restore();
+
+        // Match beams
+        beams.forEach(bm => {
+          ctx.save();
+          ctx.strokeStyle = bm.color;
+          ctx.globalAlpha = bm.alpha;
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.moveTo(bm.x1, bm.y1);
+          ctx.lineTo(bm.x2, bm.y2);
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        // Review queue box
+        ctx.save();
+        ctx.fillStyle = "rgba(251,191,36,0.08)";
+        ctx.strokeStyle = "rgba(251,191,36,0.5)";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(732, 74, 106, 236, 16);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fde68a";
+        ctx.font = "800 12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("疑似复核队列", 785, 98);
+        reviewBalls.forEach(rb => {
+          ctx.fillStyle = "#d97706";
+          ctx.beginPath();
+          ctx.arc(rb.x, rb.y, 13, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "800 10px sans-serif";
+          ctx.fillText(`Q${rb.id}`, rb.x, rb.y + 3.5);
+        });
+        ctx.restore();
+
+        // Group clusters
+        groups.forEach(g => {
+          const radius = 50 + g.bounce * 8;
+          ctx.save();
+          ctx.fillStyle = g.color.bg;
+          ctx.strokeStyle = g.color.fill;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(g.x, g.y, radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = g.color.stroke;
+          ctx.font = "800 12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(`题组 G${g.id} · ${g.balls.filter(x => !x.isVariant).length} 题`, g.x, g.y + radius + 16);
+
+          // Draw settled balls inside group (and attached variant satellites)
+          g.balls.forEach(sb => {
+            if (sb.isVariant) {
+              ctx.strokeStyle = "#fbbf24";
+              ctx.lineWidth = 1.8;
+              ctx.setLineDash([4, 3]);
+              ctx.beginPath();
+              ctx.moveTo(g.x, g.y);
+              ctx.lineTo(sb.x, sb.y);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+            ctx.fillStyle = sb.color;
+            ctx.beginPath();
+            ctx.arc(sb.x, sb.y, sb.isVariant ? 13 : 14, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#0f172a";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = "#0f172a";
+            ctx.font = "800 10px sans-serif";
+            ctx.fillText(sb.isVariant ? "变式" : `Q${sb.id}`, sb.x, sb.y + 3.5);
+          });
+          ctx.restore();
+        });
+
+        // Draw floating candidate score popups
+        scorePopups.forEach(p => {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, p.alpha);
+          ctx.font = "800 11.5px sans-serif";
+          const tw = ctx.measureText(p.text).width + 16;
+          ctx.fillStyle = "rgba(15,23,42,0.92)";
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(p.x - tw / 2, p.y - 12, tw, 24, 999);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = p.color;
+          ctx.textAlign = "center";
+          ctx.fillText(p.text, p.x, p.y + 4);
+          ctx.restore();
+        });
+
+        // Draw flying balls
+        flying.forEach(b => {
+          ctx.save();
+          ctx.fillStyle = b.color.fill;
+          ctx.shadowColor = b.color.fill;
+          ctx.shadowBlur = 14;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, 16, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = "#0f172a";
+          ctx.font = "900 11px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(`Q${b.id}`, b.x, b.y + 4);
+          ctx.restore();
+        });
+
+        requestAnimationFrame(tick);
+      }
+
+      document.getElementById("sim-toggle").addEventListener("click", (e) => {
+        running = !running;
+        e.target.textContent = running ? "⏸ 暂停" : "▶ 继续";
+      });
+      document.getElementById("sim-speed").addEventListener("click", (e) => {
+        speedScale = speedScale === 1.0 ? 0.45 : 1.0;
+        e.target.textContent = speedScale === 1.0 ? "速度：1x 流畅" : "速度：0.5x 慢放看比对";
+        e.target.classList.toggle("active", speedScale < 1.0);
+      });
+      document.getElementById("sim-add-new").addEventListener("click", () => spawnBall("unique"));
+      document.getElementById("sim-add-dup").addEventListener("click", () => spawnBall("dup"));
+      document.getElementById("sim-add-var").addEventListener("click", () => spawnBall("variant"));
+      document.getElementById("sim-add-sus").addEventListener("click", () => spawnBall("sus"));
+      document.getElementById("sim-reset").addEventListener("click", resetSim);
+
+      resetSim();
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

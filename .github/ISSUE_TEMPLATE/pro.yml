@@ -1,0 +1,22 @@
+name: 咨询 Pro 源码授权
+description: 了解私有化部署、系统对接或源码许可
+title: "[Pro] "
+body:
+  - type: markdown
+    attributes:
+      value: "这里的内容公开可见。请勿提供真实题库、密钥、联系方式或客户信息。"
+  - type: textarea
+    id: use-case
+    attributes:
+      label: 使用场景
+      description: 简要描述题量级别、现有系统和希望解决的问题。
+    validations:
+      required: true
+  - type: dropdown
+    id: delivery
+    attributes:
+      label: 需要哪类支持
+      options:
+        - 源码授权与自行部署
+        - 源码授权与部署支持
+        - 系统集成与定制开发
